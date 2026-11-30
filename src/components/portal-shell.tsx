@@ -74,7 +74,13 @@ const groups = [
       { href: '/app/financeiro/atendimentos', label: 'Atendimentos', icon: Coins },
     ],
   },
-  { label: 'EMPRESA', items: [{ href: '/app/equipe', label: 'Equipe', icon: Users }] },
+  {
+    label: 'EMPRESA',
+    items: [
+      { href: '/app/equipe', label: 'Equipe', icon: Users },
+      { href: '/app/plano', label: 'Plano e faturas', icon: Wallet },
+    ],
+  },
   supportGroup,
 ];
 export default function PortalShell({
