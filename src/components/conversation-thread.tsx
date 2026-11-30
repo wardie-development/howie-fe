@@ -23,6 +23,7 @@ type Sync = {
   chat: Chat;
   messages: Message[];
   deliveries: Message[];
+  removed_ids?: number[];
   cursor: number;
   has_more: boolean;
 };
@@ -110,6 +111,7 @@ export default function ConversationThread({
           data.deliveries.forEach((message) => {
             if (entries.has(message.id)) entries.set(message.id, message);
           });
+          data.removed_ids?.forEach((id) => entries.delete(id));
           return [...entries.values()].sort((a, b) => a.id - b.id);
         });
         for (const message of data.deliveries) {

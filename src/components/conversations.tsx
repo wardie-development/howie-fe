@@ -39,6 +39,7 @@ export default function Conversations() {
       first = true;
     const query = new URLSearchParams({ search, ...(filter === 'all' ? {} : { control: filter }) });
     const path = `chats/?${query}`;
+    let firstPageIds = new Set<number>();
     async function refresh() {
       if (cancelled || controller) return;
       clearTimeout(timer);
@@ -52,10 +53,15 @@ export default function Conversations() {
           signal: controller.signal,
         });
         if (cancelled) return;
+        const previousPageIds = firstPageIds;
+        firstPageIds = new Set(result.results.map((chat) => chat.id));
         setChats((current) => {
           const incoming = new Map(result.results.map((chat) => [chat.id, chat]));
           // Keep older pages already opened while refreshing the most recent page.
-          return [...result.results, ...current.filter((chat) => !incoming.has(chat.id))];
+          return [
+            ...result.results,
+            ...current.filter((chat) => !incoming.has(chat.id) && !previousPageIds.has(chat.id)),
+          ];
         });
         if (first) {
           setNext(result.next);
