@@ -81,9 +81,24 @@ export type Chat = {
   client_phone: string;
   agent_name: string;
   context_reset_at: string | null;
+  control_status: 'ai' | 'waiting' | 'human';
+  assigned_to: number | null;
+  assigned_to_name: string | null;
+  control_revision: number;
+  service_window: { open: boolean; expires_at: string | null };
   last_message: { content: string; created_at: string } | null;
 };
-export type Message = { id: number; role: string; content: string; created_at: string };
+export type Message = {
+  id: number;
+  role: string;
+  content: string;
+  created_at: string;
+  request_id: string | null;
+  sender_name: string | null;
+  source: string;
+  delivery_status: string | null;
+  delivery_error: string;
+};
 export type Execution = {
   id: number;
   client_name: string;

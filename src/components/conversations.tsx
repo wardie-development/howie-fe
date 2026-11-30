@@ -1,206 +1,209 @@
 'use client';
-import { useState, useEffect } from 'react';
+import { useCallback, useEffect, useState } from 'react';
 import { useSearchParams } from 'next/navigation';
-import { MessageCircle, RotateCcw, ArrowLeft, Sparkles, LoaderCircle } from 'lucide-react';
-import { api, list, dateTime } from '@/lib/api';
-import type { Chat, Message } from '@/lib/types';
-import {
-  PageHeader,
-  Loading,
-  ErrorState,
-  EmptyState,
-  Modal,
-  Notice,
-  SearchField,
-  useLoad,
-} from './ui';
+import { MessageCircle, RefreshCw } from 'lucide-react';
+import { api } from '@/lib/api';
+import type { Chat } from '@/lib/types';
+import { PageHeader, Loading, EmptyState, Notice, SearchField } from './ui';
+import ConversationThread from './conversation-thread';
+
+const controlLabels = { ai: 'IA', waiting: 'Aguardando atendente', human: 'Com atendente' };
 export default function Conversations() {
-  const state = useLoad(() => list<Chat>('chats/'));
-  const [selected, setSelected] = useState<Chat | null>(null),
-    [search, setSearch] = useState(''),
-    [resetting, setResetting] = useState(false),
-    [busy, setBusy] = useState(false),
-    [notice, setNotice] = useState(''),
-    [error, setError] = useState('');
-  const query = useSearchParams();
-  const notificationChat = query.get('chat');
+  const [chats, setChats] = useState<Chat[]>([]),
+    [selected, setSelected] = useState<Chat | null>(null);
+  const [loading, setLoading] = useState(true),
+    [error, setError] = useState(''),
+    [search, setSearch] = useState('');
+  const [filter, setFilter] = useState('all'),
+    [retry, setRetry] = useState(0),
+    [next, setNext] = useState<string | null>(null),
+    [moreLoading, setMoreLoading] = useState(false);
+  const notificationChat = useSearchParams().get('chat');
   useEffect(() => {
     if (!notificationChat || !/^\d+$/.test(notificationChat)) return;
-    let cancelled = false;
-    api<Chat>(`chats/${notificationChat}/`)
-      .then((item) => {
-        if (!cancelled) setSelected(item);
+    const controller = new AbortController();
+    api<Chat>(`chats/${notificationChat}/`, { signal: controller.signal })
+      .then((chat) => {
+        if (!controller.signal.aborted) setSelected(chat);
       })
       .catch((err) => {
-        if (!cancelled)
+        if (!controller.signal.aborted)
           setError(err instanceof Error ? err.message : 'Não foi possível abrir a conversa.');
       });
+    return () => controller.abort();
+  }, [notificationChat]);
+  useEffect(() => {
+    let cancelled = false,
+      timer: ReturnType<typeof setTimeout>,
+      controller: AbortController | null = null,
+      first = true;
+    const query = new URLSearchParams({ search, ...(filter === 'all' ? {} : { control: filter }) });
+    const path = `chats/?${query}`;
+    async function refresh() {
+      if (cancelled || controller) return;
+      clearTimeout(timer);
+      if (document.hidden) {
+        timer = setTimeout(refresh, 30000);
+        return;
+      }
+      controller = new AbortController();
+      try {
+        const result = await api<{ results: Chat[]; next: string | null }>(path, {
+          signal: controller.signal,
+        });
+        if (cancelled) return;
+        setChats((current) => {
+          const incoming = new Map(result.results.map((chat) => [chat.id, chat]));
+          // Keep older pages already opened while refreshing the most recent page.
+          return [...result.results, ...current.filter((chat) => !incoming.has(chat.id))];
+        });
+        if (first) {
+          setNext(result.next);
+          first = false;
+        }
+        setError('');
+      } catch (err) {
+        if (!cancelled)
+          setError(err instanceof Error ? err.message : 'Não foi possível atualizar as conversas.');
+      } finally {
+        controller = null;
+        if (!cancelled) {
+          setLoading(false);
+          timer = setTimeout(refresh, 10000);
+        }
+      }
+    }
+    setChats([]);
+    setNext(null);
+    setLoading(true);
+    timer = setTimeout(refresh, search ? 250 : 0);
+    const wake = () => {
+      if (!document.hidden) void refresh();
+    };
+    document.addEventListener('visibilitychange', wake);
     return () => {
       cancelled = true;
+      clearTimeout(timer);
+      controller?.abort();
+      document.removeEventListener('visibilitychange', wake);
     };
-  }, [notificationChat]);
-  const messages = useLoad(
-    () => (selected ? list<Message>(`chats/${selected.id}/messages/`) : Promise.resolve([])),
-    [selected?.id],
+  }, [search, filter, retry]);
+  const updateChat = useCallback(
+    (chat: Chat) =>
+      setChats((current) => current.map((item) => (item.id === chat.id ? chat : item))),
+    [],
   );
-  async function reset() {
-    if (!selected) return;
-    setBusy(true);
-    setError('');
+  async function more() {
+    if (!next || moreLoading) return;
+    setMoreLoading(true);
     try {
-      const result = await api<{ detail: string }>(`chats/${selected.id}/reset/`, {
-        method: 'POST',
+      const url = new URL(next, 'http://api.local');
+      const path = url.pathname.split('/api/v1/')[1];
+      if (!path) throw new Error('Não foi possível carregar mais conversas.');
+      const result = await api<{ results: Chat[]; next: string | null }>(path + url.search);
+      setChats((current) => {
+        const map = new Map([...current, ...result.results].map((chat) => [chat.id, chat]));
+        return [...map.values()];
       });
-      setNotice(result.detail);
-      setResetting(false);
-      messages.reload();
-      state.reload();
+      setNext(result.next);
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Não foi possível reiniciar.');
+      setError(err instanceof Error ? err.message : 'Não foi possível carregar.');
     } finally {
-      setBusy(false);
+      setMoreLoading(false);
     }
   }
-  const filtered =
-    state.data?.filter((c) =>
-      `${c.client_name} ${c.client_phone}`.toLowerCase().includes(search.toLowerCase()),
-    ) || [];
   return (
     <>
       <PageHeader
         eyebrow="CADA CONVERSA IMPORTA"
         title="Conexões que ficam."
-        description="Acompanhe as mensagens dos seus clientes e o contexto do atendimento."
+        description="Acompanhe a IA e assuma o atendimento quando seu cliente precisar de você."
       />
-      {notice && <Notice message={notice} />}
+      {error && <Notice error message={error} />}
       <section className={`panel conversations-layout ${selected ? 'has-selected' : ''}`}>
         <aside className="conversation-list">
           <div className="conversation-search">
-            <SearchField value={search} onChange={setSearch} placeholder="Buscar cliente..." />
+            <SearchField value={search} onChange={setSearch} placeholder="Buscar cliente…" />
+            <label className="sr-only" htmlFor="conversation-filter">
+              Filtrar atendimento
+            </label>
+            <select
+              id="conversation-filter"
+              value={filter}
+              onChange={(event) => setFilter(event.target.value)}
+            >
+              <option value="all">Todos os atendimentos</option>
+              <option value="waiting">Aguardando atendente</option>
+              <option value="human">Atendimento humano</option>
+              <option value="ai">IA atendendo</option>
+            </select>
           </div>
-          {state.loading ? (
+          {loading ? (
             <Loading />
-          ) : state.error ? (
-            <ErrorState message={state.error} retry={state.reload} />
-          ) : !filtered.length ? (
+          ) : !chats.length ? (
             <EmptyState
               icon={MessageCircle}
-              title="Tudo começa com um oi."
+              title={error ? 'Vamos tentar novamente?' : 'Tudo começa com um oi.'}
               description={
-                search
-                  ? 'Nenhum contato encontrado.'
-                  : 'As conversas do seu WhatsApp conectado aparecerão aqui.'
+                error ||
+                (search || filter !== 'all'
+                  ? 'Nenhuma conversa encontrada com esses filtros.'
+                  : 'As conversas do seu WhatsApp conectado aparecerão aqui.')
               }
             />
           ) : (
-            filtered.map((chat) => (
-              <button
-                className={`conversation-item ${selected?.id === chat.id ? 'selected' : ''}`}
-                key={chat.id}
-                onClick={() => {
-                  setSelected(chat);
-                  setNotice('');
-                  setError('');
-                }}
-              >
-                <span className="contact-avatar">{chat.client_name.slice(0, 1)}</span>
-                <span>
-                  <strong>{chat.client_name}</strong>
-                  <small>{chat.last_message?.content || 'Sem mensagens'}</small>
-                </span>
-              </button>
-            ))
+            chats
+              .filter((chat) => filter === 'all' || chat.control_status === filter)
+              .map((chat) => (
+                <button
+                  className={`conversation-item ${selected?.id === chat.id ? 'selected' : ''}`}
+                  key={chat.id}
+                  onClick={() => setSelected(chat)}
+                >
+                  <span className="contact-avatar">{chat.client_name.slice(0, 1)}</span>
+                  <span>
+                    <strong>{chat.client_name}</strong>
+                    <small>{chat.last_message?.content || 'Sem mensagens'}</small>
+                    <span className={`conversation-list-status state-${chat.control_status}`}>
+                      {controlLabels[chat.control_status]}
+                    </span>
+                  </span>
+                </button>
+              ))
+          )}
+          {error && (
+            <button className="text-link" onClick={() => setRetry((value) => value + 1)}>
+              <RefreshCw size={15} />
+              Tentar novamente
+            </button>
+          )}
+          {next && (
+            <button
+              className="text-link conversation-load-older"
+              disabled={moreLoading}
+              onClick={more}
+            >
+              {moreLoading ? 'Carregando…' : 'Ver mais conversas'}
+            </button>
           )}
         </aside>
         <div className="conversation-detail">
-          {!selected ? (
+          {selected ? (
+            <ConversationThread
+              key={selected.id}
+              initial={selected}
+              onBack={() => setSelected(null)}
+              onChange={updateChat}
+            />
+          ) : (
             <EmptyState
               icon={MessageCircle}
               title="Uma conversa de cada vez."
-              description="Selecione um contato para consultar o histórico e as respostas do agente."
+              description="Selecione uma conversa para acompanhar a IA ou assumir o atendimento."
             />
-          ) : (
-            <>
-              <div className="conversation-detail-head">
-                <button
-                  className="icon-button mobile-only"
-                  aria-label="Voltar para conversas"
-                  onClick={() => setSelected(null)}
-                >
-                  <ArrowLeft size={18} />
-                </button>
-                <span className="contact-avatar">{selected.client_name.slice(0, 1)}</span>
-                <div>
-                  <strong>{selected.client_name}</strong>
-                  <small>
-                    {selected.client_phone} · {selected.agent_name}
-                  </small>
-                </div>
-                <button
-                  className="button secondary small"
-                  onClick={() => {
-                    setResetting(true);
-                    setError('');
-                  }}
-                >
-                  <RotateCcw size={15} />
-                  <span>Reiniciar contexto</span>
-                </button>
-              </div>
-              <div className="conversation-messages">
-                {messages.loading ? (
-                  <Loading />
-                ) : messages.error ? (
-                  <ErrorState message={messages.error} retry={messages.reload} />
-                ) : (
-                  messages.data
-                    ?.slice()
-                    .reverse()
-                    .map((message) => (
-                      <article key={message.id} className={`history-message role-${message.role}`}>
-                        <span>
-                          {message.role === 'assistant'
-                            ? 'Agente de IA'
-                            : message.role === 'system'
-                              ? 'Sistema'
-                              : selected.client_name}
-                        </span>
-                        <p>{message.content}</p>
-                        <small>{dateTime(message.created_at)}</small>
-                      </article>
-                    ))
-                )}
-              </div>
-              <div className="conversation-readonly">
-                <Sparkles size={15} /> Histórico para acompanhamento. O atendimento acontece pelo
-                WhatsApp.
-              </div>
-            </>
           )}
         </div>
       </section>
-      {resetting && (
-        <Modal
-          title="Começar um novo contexto?"
-          description="O agente deixará de usar as mensagens anteriores como contexto. Histórico, cliente e agendamentos serão preservados. Mensagens antigas pendentes serão encerradas."
-          onClose={() => !busy && setResetting(false)}
-        >
-          {error && <Notice error message={error} />}
-          <div className="modal-footer">
-            <button
-              className="button secondary"
-              onClick={() => setResetting(false)}
-              disabled={busy}
-            >
-              Manter contexto
-            </button>
-            <button className="button primary" disabled={busy} onClick={reset}>
-              {busy ? <LoaderCircle className="spin" size={17} /> : <RotateCcw size={17} />}
-              Reiniciar contexto
-            </button>
-          </div>
-        </Modal>
-      )}
     </>
   );
 }

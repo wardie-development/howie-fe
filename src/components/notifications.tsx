@@ -30,7 +30,7 @@ async function read(item: Notification) {
   changed();
 }
 function NotificationIcon({ kind }: { kind: string }) {
-  return kind === 'chat_created' ? <MessageCircle size={18} /> : <CalendarDays size={18} />;
+  return ['chat_created', 'human_requested'].includes(kind) ? <MessageCircle size={18} /> : <CalendarDays size={18} />;
 }
 export function NotificationBell() {
   const router = useRouter();
@@ -208,7 +208,7 @@ export function NotificationBell() {
                   onClick={() => visit(item)}
                 >
                   <span
-                    className={`notification-icon ${item.kind === 'chat_created' ? 'chat' : ''}`}
+                    className={`notification-icon ${['chat_created', 'human_requested'].includes(item.kind) ? 'chat' : ''}`}
                   >
                     <NotificationIcon kind={item.kind} />
                   </span>
@@ -325,7 +325,7 @@ export default function Notifications() {
             key={item.id}
             onClick={() => visit(item)}
           >
-            <span className={`notification-icon ${item.kind === 'chat_created' ? 'chat' : ''}`}>
+            <span className={`notification-icon ${['chat_created', 'human_requested'].includes(item.kind) ? 'chat' : ''}`}>
               <NotificationIcon kind={item.kind} />
             </span>
             <span>
