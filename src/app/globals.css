@@ -7426,3 +7426,7 @@ fieldset {
     padding: 16px;
   }
 }
+
+.signup-verification { padding: 14px; border: 1px solid #e2e7db; border-radius: 14px; background: #fafbf7; overflow: hidden; }
+.signup-verification-label { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #526c65; margin-bottom: 12px; }
+.signup-verification p { display: flex; align-items: center; gap: 7px; font-size: 12px; line-height: 1.6; }

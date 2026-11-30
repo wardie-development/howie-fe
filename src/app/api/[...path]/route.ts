@@ -29,18 +29,60 @@ async function handle(request: NextRequest, context: { params: Promise<{ path: s
         : 25000;
   const headers: Record<string, string> = { 'Content-Type': 'application/json' };
   if (token) headers.Authorization = `Bearer ${token}`;
+  const wafToken = request.headers.get('x-aws-waf-token');
+  if (route === 'auth/register' && wafToken && wafToken.length <= 8192)
+    headers['x-aws-waf-token'] = wafToken;
+  if (process.env.OPS_PROXY_SECRET) {
+    headers['x-better-proxy-secret'] = process.env.OPS_PROXY_SECRET;
+    headers['x-better-client-ip'] = (request.headers.get('x-vercel-forwarded-for') || '')
+      .split(',')[0]
+      .trim();
+  }
   try {
+    let requestBody: string | undefined;
+    if (!['GET', 'HEAD'].includes(request.method)) {
+      if (Number(request.headers.get('content-length') || 0) > 262144)
+        return NextResponse.json(
+          { detail: 'A requisição ultrapassa o tamanho permitido.' },
+          { status: 413 },
+        );
+      const reader = request.body?.getReader();
+      const decoder = new TextDecoder();
+      let size = 0;
+      requestBody = '';
+      if (reader) {
+        while (true) {
+          const chunk = await reader.read();
+          if (chunk.done) break;
+          size += chunk.value.byteLength;
+          if (size > 262144) {
+            await reader.cancel();
+            return NextResponse.json(
+              { detail: 'A requisição ultrapassa o tamanho permitido.' },
+              { status: 413 },
+            );
+          }
+          requestBody += decoder.decode(chunk.value, { stream: true });
+        }
+        requestBody += decoder.decode();
+      }
+    }
     const response = await fetch(
       `${backend.replace(/\/$/, '')}/api/v1/${route}/${request.nextUrl.search}`,
       {
         method: request.method,
         headers,
-        body: ['GET', 'HEAD'].includes(request.method) ? undefined : await request.text(),
+        body: requestBody,
         cache: 'no-store',
         signal: AbortSignal.timeout(timeout),
         redirect: 'manual',
       },
     );
+    if (response.headers.get('x-amzn-waf-action') === 'captcha')
+      return NextResponse.json(
+        { detail: 'Conclua a verificação de segurança para criar sua conta.' },
+        { status: 403 },
+      );
     const body =
       response.status === 204
         ? null

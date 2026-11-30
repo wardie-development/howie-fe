@@ -4,6 +4,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { ArrowRight, Eye, EyeOff, LoaderCircle, Check } from 'lucide-react';
 import { api } from '@/lib/api';
+import SignupVerification from './signup-verification';
 
 export default function AuthForm({
   mode,
@@ -17,8 +18,11 @@ export default function AuthForm({
     [success, setSuccess] = useState(''),
     [show, setShow] = useState(false);
   const router = useRouter();
+  const [captcha, setCaptcha] = useState({ token: '', ready: mode !== 'register' });
+  const [verificationVersion, setVerificationVersion] = useState(0);
   async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy || (mode === 'register' && !captcha.ready)) return;
     setBusy(true);
     setError('');
     const data = Object.fromEntries(new FormData(event.currentTarget));
@@ -30,12 +34,20 @@ export default function AuthForm({
         });
         setSuccess(result.detail);
       } else {
-        await api(`auth/${mode}/`, { method: 'POST', body: JSON.stringify(data) });
+        await api(`auth/${mode}/`, {
+          method: 'POST',
+          body: JSON.stringify(data),
+          headers: captcha.token ? { 'x-aws-waf-token': captcha.token } : {},
+        });
         router.replace(returnTo);
         router.refresh();
       }
     } catch (err) {
       setError(err instanceof Error ? err.message : 'Não foi possível continuar.');
+      if (mode === 'register') {
+        setCaptcha({ token: '', ready: false });
+        setVerificationVersion((value) => value + 1);
+      }
     } finally {
       setBusy(false);
     }
@@ -150,12 +162,18 @@ export default function AuthForm({
           </span>
         </label>
       )}
+      {mode === 'register' && (
+        <SignupVerification
+          key={verificationVersion}
+          onChange={(token, ready) => setCaptcha({ token, ready })}
+        />
+      )}
       {error && (
         <div className="error-notice" role="alert">
           {error}
         </div>
       )}
-      <button className="button primary full" type="submit" disabled={busy}>
+      <button className="button primary full" type="submit" disabled={busy || !captcha.ready}>
         {busy ? (
           <LoaderCircle className="spin" size={19} />
         ) : mode === 'login' ? (
